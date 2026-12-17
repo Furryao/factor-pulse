@@ -65,6 +65,13 @@ jobs:
           fi
       - name: Extract website
         run: unzip -q site.zip -d public-site
+      - name: Overlay verified professional dashboard
+        run: |
+          set -eu
+          (cd professional && sha256sum -c SHA256SUMS)
+          cp professional/index.html professional/radar.js professional/radar.css professional/*.bin public-site/
+          cp professional/release.json public-site/professional-release.json
+          cp professional/SHA256SUMS public-site/professional-sha256.txt
       - name: Include investor edition
         run: cp -R investor public-site/investor
       - uses: actions/configure-pages@v5
