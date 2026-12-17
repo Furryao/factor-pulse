@@ -36,10 +36,21 @@ Every run validates official SSE/SZSE calendar agreement, market-wide daily and
 adjustment coverage, uniqueness, OHLC, positive adjustments, required valuation
 and status responses, latest limits/suspensions, >=95% factor coverage and >=200
 usable names. The feature/label clock validator runs before metrics. Synthetic
-tests enforce future-input isolation and reject invalid clocks. Reconstructed
-last published weekly and monthly values must agree within 1e-9 in return units;
-any data revision, cohort or formula drift stops publication. Historical output
-rows are never rewritten.
+tests enforce future-input isolation and reject invalid clocks. Each replay must agree with its reviewed reference within 1e-9 in return units.
+Unexpected drift stops publication. Historical output rows are never rewritten.
+
+## Adjustment vintage reviewed on 2026-12-17
+
+The original 2026-12-17 release used archived Tushare adjustments that differ
+from the current vendor response before 2026-11-23. The original public
+periods stay frozen. The review file contains only aggregate reference pairs
+(original, independently recalculated) and hashes. The first audited transition
+is pinned to the full original six-factor histories and to all eligible group
+and upper/lower cohort digests for two turnover dates per frequency. The
+weekly 2026-12-04 and monthly 2026-10-30 signals are checked independently.
+Once a frequency advances, its next replay uses its actual last published value.
+The comparison limit is unchanged. No automatic acceptance of revisions.
+Future observations use the current vendor adjustments and the same formulas.
 
 Raw responses and stock-specific panels exist only in the ephemeral hosted
 runner, with no raw-data cache or uploaded raw-data artifacts in this public

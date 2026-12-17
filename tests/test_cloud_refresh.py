@@ -1,3 +1,5 @@
+import copy
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -5,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from refresh_investor import DataError, check, clocks, features, panel, IDS
+from refresh_investor import DataError, check, clocks, features, panel, IDS, replay_targets, prefix_hash
 from factor_metrics import validate_and_prepare
 
 
@@ -55,6 +57,33 @@ class CloudIntegrity(unittest.TestCase):
             check(pd.DataFrame(), 'daily_basic', '20261023')
         with self.assertRaises(DataError):
             check(pd.DataFrame(index=range(6000)), 'daily', '20261023')
+
+    def test_reviewed_adjustments_are_scoped_and_leave_published_history_unchanged(self):
+        path = Path(__file__).resolve().parents[1] / 'scripts' / 'review_20261217.json'
+        review = json.loads(path.read_text())
+        for mode in ('weekly', 'monthly'):
+            record = review[mode]
+            self.assertEqual(set(record['pairs']), set(IDS))
+            clocks = [{'signal': record[k]} for k in ('previous', 'signal')]
+            pub = {'end': record['signal'], 'factors': {
+                fid: {'periods': [{'date': record['signal'], 'spread': pair[0]}]}
+                for fid, pair in record['pairs'].items()}}
+            fixture = copy.deepcopy(review)
+            fixture[mode]['prefix_sha256'] = prefix_hash(pub)
+            original = copy.deepcopy(pub)
+            targets = replay_targets(mode, pub, clocks, record['cohorts'], fixture)
+            self.assertEqual(pub, original)
+            self.assertEqual(targets, {fid: v[1] for fid, v in record['pairs'].items()})
+            with self.assertRaisesRegex(DataError, 'cohorts'):
+                replay_targets(mode, pub, clocks, 'different', fixture)
+            pub['factors'][IDS[0]]['periods'][0]['spread'] += 0.00001
+            with self.assertRaisesRegex(DataError, 'history'):
+                replay_targets(mode, pub, clocks, record['cohorts'], fixture)
+            pub['end'] = '2027-01-29'
+            for f in pub['factors'].values():
+                f['periods'].append({'date': pub['end'], 'spread': 0.123})
+            self.assertEqual(replay_targets(mode, pub, clocks, 'new groups', review),
+                             dict.fromkeys(IDS, 0.123))
 
 if __name__ == '__main__':
     unittest.main()

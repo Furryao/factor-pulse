@@ -168,8 +168,33 @@ def input_fingerprints(features_frame, signals):
         print('Inputs', day, len(recent), hashlib.sha256(values.encode()).hexdigest(), flush=True)
 
 
-def replay_diagnostics(prepared, mode, clocks, metrics, old):
-    """Log aggregate fingerprints only. Never log a symbol, score or raw row."""
+def prefix_hash(mode_data):
+    rows = {fid: mode_data['factors'][fid]['periods'] for fid in IDS}
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(',', ':'),
+                                     allow_nan=False).encode()).hexdigest()
+
+
+def replay_targets(mode, published, clocks, cohorts, reconciliation):
+    # This version change is restricted to the two independently reviewed boundaries.
+    targets = {fid: published['factors'][fid]['periods'][-1]['spread'] for fid in IDS}
+    reviewed = reconciliation[mode]
+    if published['end'] != reviewed['signal']:
+        return targets
+    require(clocks[0]['signal'] == reviewed['previous'] and clocks[1]['signal'] == published['end'],
+            f'{mode}: reviewed observation clock changed')
+    require(prefix_hash(published) == reviewed['prefix_sha256'],
+            f'{mode}: frozen history differs from reviewed release')
+    require(cohorts == reviewed['cohorts'], f'{mode}: reviewed cohorts changed')
+    require(set(reviewed['pairs']) == set(IDS), 'incomplete adjustment review')
+    for fid, (original, revised) in reviewed['pairs'].items():
+        require(targets[fid] == original and np.isfinite(revised), 'invalid reviewed reference')
+        targets[fid] = revised
+    return targets
+
+
+def cohort_hash(prepared, mode, clocks):
+    """Digest both comparison groups and the universe at both turnover dates."""
+    cohorts = []
     for clock in clocks[:2]:
         day = clock['signal']
         frame = prepared.loc[pd.to_datetime(prepared.signal_session).dt.strftime('%Y-%m-%d').eq(day)]
@@ -180,14 +205,8 @@ def replay_diagnostics(prepared, mode, clocks, metrics, old):
                 return hashlib.sha256('\n'.join(sorted(values)).encode()).hexdigest()[:16]
             groups = [fingerprint(cross.loc[mask, 'symbol'].astype(str))
                       for mask in (rank.notna(), rank.ge(.8), rank.le(.2))]
-            print('Cohorts', mode, day, fid, len(cross), *groups, flush=True)
-    for fid in IDS:
-        row = metrics.loc[metrics.factor_id.eq(fid) & metrics.date.eq(clocks[1]['signal'])]
-        require(len(row) == 1, 'missing replay diagnostic')
-        r = row.iloc[0]
-        expected = old['modes'][mode]['factors'][fid]['periods'][-1]['spread']
-        print('Replay', mode, fid, f'gross={r.gross_spread:.12g} turnover={r.turnover:.12g} '
-              f'delta={r.net_spread - expected:.12g}', flush=True)
+            cohorts.append(' '.join(map(str, ['Cohorts', mode, day, fid, len(cross), *groups])))
+    return hashlib.sha256('\n'.join(cohorts).encode()).hexdigest()
 
 
 def refresh(old, client, now, verify=False):
@@ -244,6 +263,7 @@ def refresh(old, client, now, verify=False):
     print('Replaying published observations and checking completed new periods', flush=True)
     input_fingerprints(f, {c['signal'].replace('-', '') for rows in selected.values() for c in rows[:2]})
     result, evidence = copy.deepcopy(old), {}
+    review = json.loads(Path(__file__).with_name('review_20261217.json').read_text())
     drift = []
     for mode, observation_clocks in selected.items():
         p = pd.concat([panel(f, c, basics[c['signal'].replace('-', '')], sts[c['signal'].replace('-', '')]) for c in observation_clocks], ignore_index=True)
@@ -251,12 +271,15 @@ def refresh(old, client, now, verify=False):
         require(coverage.coverage.ge(.95).all() and coverage.usable_count.ge(200).all(), 'factor coverage gate failed')
         metrics = compute_period_metrics(prepared, 15.0, coverage)
         metrics['date'] = pd.to_datetime(metrics.signal_session).dt.strftime('%Y-%m-%d')
-        replay_diagnostics(prepared, mode, observation_clocks, metrics, old)
+        cohorts = cohort_hash(prepared, mode, observation_clocks)
+        targets = replay_targets(mode, old['modes'][mode], observation_clocks, cohorts, review)
+        adjusted = old['modes'][mode]['end'] == review[mode]['signal']
+        print('Validated groups', mode, cohorts, 'reviewed boundary' if adjusted else 'current boundary', flush=True)
         boundary = old['modes'][mode]['end']
         for fid in IDS:
             reference = metrics.loc[metrics.factor_id.eq(fid) & metrics.date.eq(boundary)]
             require(len(reference) == 1, 'missing published-period replay')
-            expected = old['modes'][mode]['factors'][fid]['periods'][-1]['spread']
+            expected = targets[fid]
             if not (abs(float(reference.iloc[0].net_spread) - expected) <= 1e-9):
                 drift.append(f'{mode}/{fid}')
                 continue
@@ -272,7 +295,7 @@ def refresh(old, client, now, verify=False):
             continue
         result['modes'][mode]['end'] = observation_clocks[-1]['signal']
         result['modes'][mode]['settledThrough'] = observation_clocks[-1]['end']
-        evidence[mode] = {'min_coverage': float(coverage.coverage.min()), 'min_names': int(coverage.usable_count.min()), 'historical_replay': 'PASS', 'excluded': excluded}
+        evidence[mode] = {'min_coverage': float(coverage.coverage.min()), 'min_names': int(coverage.usable_count.min()), 'historical_replay': 'PASS', 'replay_basis': '2026-12-17 reviewed adjustments' if adjusted else 'published', 'excluded': excluded}
     require(not drift, f'{", ".join(drift)}: historical replay differs; manual review required')
     receipts_hash = hashlib.sha256(json.dumps(client.receipts, sort_keys=True).encode()).hexdigest()
     if asof > old['asOf']:
