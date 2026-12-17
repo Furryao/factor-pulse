@@ -159,6 +159,37 @@ def panel(f, clock, basic, st):
     return pd.concat(rows, ignore_index=True).loc[lambda x: x.symbol.map(mainboard)]
 
 
+def input_fingerprints(features_frame, signals):
+    # Compare the exact lookback of the price factors across vendor snapshots.
+    for day in sorted(signals):
+        recent = features_frame.loc[features_frame.trade_date.le(day)].groupby('ts_code', sort=False).tail(21)
+        cols = ['trade_date', 'ts_code', 'open', 'close', 'adj_factor', 'vol']
+        values = recent[cols].to_csv(index=False, float_format='%.9f', lineterminator='\n')
+        print('Inputs', day, len(recent), hashlib.sha256(values.encode()).hexdigest(), flush=True)
+
+
+def replay_diagnostics(prepared, mode, clocks, metrics, old):
+    """Log aggregate fingerprints only. Never log a symbol, score or raw row."""
+    for clock in clocks[:2]:
+        day = clock['signal']
+        frame = prepared.loc[pd.to_datetime(prepared.signal_session).dt.strftime('%Y-%m-%d').eq(day)]
+        for fid in IDS:
+            cross = frame.loc[frame.factor_id.eq(fid)]
+            rank = cross.score.rank(method='first', pct=True)
+            def fingerprint(values):
+                return hashlib.sha256('\n'.join(sorted(values)).encode()).hexdigest()[:16]
+            groups = [fingerprint(cross.loc[mask, 'symbol'].astype(str))
+                      for mask in (rank.notna(), rank.ge(.8), rank.le(.2))]
+            print('Cohorts', mode, day, fid, len(cross), *groups, flush=True)
+    for fid in IDS:
+        row = metrics.loc[metrics.factor_id.eq(fid) & metrics.date.eq(clocks[1]['signal'])]
+        require(len(row) == 1, 'missing replay diagnostic')
+        r = row.iloc[0]
+        expected = old['modes'][mode]['factors'][fid]['periods'][-1]['spread']
+        print('Replay', mode, fid, f'gross={r.gross_spread:.12g} turnover={r.turnover:.12g} '
+              f'delta={r.net_spread - expected:.12g}', flush=True)
+
+
 def refresh(old, client, now, verify=False):
     require(now.tzinfo is not None, 'timezone required')
     now = now.astimezone(ZoneInfo('Asia/Shanghai'))
@@ -211,20 +242,24 @@ def refresh(old, client, now, verify=False):
     require(set(raw.loc[raw.trade_date.eq(today), 'ts_code']) <= set(limits.ts_code), 'latest limits incomplete')
     f = features(raw)
     print('Replaying published observations and checking completed new periods', flush=True)
+    input_fingerprints(f, {c['signal'].replace('-', '') for rows in selected.values() for c in rows[:2]})
     result, evidence = copy.deepcopy(old), {}
+    drift = []
     for mode, observation_clocks in selected.items():
         p = pd.concat([panel(f, c, basics[c['signal'].replace('-', '')], sts[c['signal'].replace('-', '')]) for c in observation_clocks], ignore_index=True)
         prepared, excluded, coverage = validate_and_prepare(p)
         require(coverage.coverage.ge(.95).all() and coverage.usable_count.ge(200).all(), 'factor coverage gate failed')
         metrics = compute_period_metrics(prepared, 15.0, coverage)
         metrics['date'] = pd.to_datetime(metrics.signal_session).dt.strftime('%Y-%m-%d')
+        replay_diagnostics(prepared, mode, observation_clocks, metrics, old)
         boundary = old['modes'][mode]['end']
         for fid in IDS:
             reference = metrics.loc[metrics.factor_id.eq(fid) & metrics.date.eq(boundary)]
             require(len(reference) == 1, 'missing published-period replay')
             expected = old['modes'][mode]['factors'][fid]['periods'][-1]['spread']
-            require(abs(float(reference.iloc[0].net_spread) - expected) <= 1e-9,
-                    f'{mode}/{fid}: historical replay differs; manual review required')
+            if not (abs(float(reference.iloc[0].net_spread) - expected) <= 1e-9):
+                drift.append(f'{mode}/{fid}')
+                continue
             additions = metrics.loc[metrics.factor_id.eq(fid) & metrics.date.gt(boundary)]
             target = result['modes'][mode]['factors'][fid]
             target['periods'] += [{'date': r.date, 'spread': float(r.net_spread)} for r in additions.itertuples()]
@@ -233,9 +268,12 @@ def refresh(old, client, now, verify=False):
             tail = target['periods'][-result['modes'][mode]['window']:]
             target['mean'] = sum(r['spread'] for r in tail) / len(tail)
             target['positive'] = sum(r['spread'] > 0 for r in tail)
+        if drift:
+            continue
         result['modes'][mode]['end'] = observation_clocks[-1]['signal']
         result['modes'][mode]['settledThrough'] = observation_clocks[-1]['end']
         evidence[mode] = {'min_coverage': float(coverage.coverage.min()), 'min_names': int(coverage.usable_count.min()), 'historical_replay': 'PASS', 'excluded': excluded}
+    require(not drift, f'{", ".join(drift)}: historical replay differs; manual review required')
     receipts_hash = hashlib.sha256(json.dumps(client.receipts, sort_keys=True).encode()).hexdigest()
     if asof > old['asOf']:
         result.update({'asOf': asof, 'updatedAt': now.isoformat(), 'pending': pending,
