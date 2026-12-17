@@ -1,7 +1,7 @@
 {
-  "asOf": "2026-12-15",
+  "asOf": "2026-12-17",
   "scope": "沪深主板",
-  "sourceSha256": "5dd54a797fcf6aeffbe1e46696237e71be67e40dc19a9a7012e14d70752f488c",
+  "sourceSha256": "025c48cfbe4b3f29a9c2b37a47354f689793399048a04be4beeaa80dac5f37f9",
   "modes": {
     "weekly": {
       "end": "2026-12-04",
@@ -1710,7 +1710,7 @@
       "settledThrough": "2026-12-01"
     }
   },
-  "updatedAt": "2026-12-15T14:20:51.335653+00:00",
+  "updatedAt": "2026-12-17T14:02:15.675095+00:00",
   "pending": {
     "weekly": [
       {
