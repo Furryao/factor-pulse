@@ -1,1 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#163f37"/><text x="32" y="44" font-size="38" text-anchor="middle" fill="#fff" font-family="serif">因</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+ <defs><linearGradient id="b" x2=".3" y2="1"><stop stop-color="#329bff"/><stop offset="1" stop-color="#065cef"/></linearGradient></defs>
+ <rect width="40" height="40" rx="11" fill="url(#b)"/>
+ <path d="M5 22h7l5-12 6 20 4-12 2 4h6" fill="none" stroke="white" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
