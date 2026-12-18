@@ -73,7 +73,24 @@ jobs:
           cp professional/release.json public-site/professional-release.json
           cp professional/SHA256SUMS public-site/professional-sha256.txt
       - name: Include investor edition
-        run: cp -R investor public-site/investor
+        run: |
+          mkdir -p public-site/investor
+          cp -R investor/. public-site/investor/
+          # Bundle only the public aggregate in the deployed page, after refresh.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          folder = Path("public-site/investor")
+          page = folder / "index.html"
+          html = page.read_text(encoding="utf-8")
+          marker = '<script id="release-data" type="application/json">'
+          if html.count(marker + '</script>') != 1:
+              raise SystemExit("Missing investor fallback slot")
+          data = json.loads((folder / "data.json").read_text(encoding="utf-8"))
+          payload = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+          payload = payload.replace("<", r"\u003c")
+          page.write_text(html.replace(marker, marker + payload), encoding="utf-8")
+          PY
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

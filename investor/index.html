@@ -8,8 +8,8 @@
   <meta name="description" content="比较沪深主板不同股票分组的后续表现，从等反弹、追涨等六种投资行为看懂历史数据。">
   <title>市场观察 · Factor Pulse 投资者版</title>
   <link rel="icon" href="./favicon.svg?v=2" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=20261218.1">
-  <script src="./app.js?v=20261218.1" defer></script>
+  <link rel="stylesheet" href="./style.css?v=20261218.2">
+  <script src="./app.js?v=20261218.2" defer></script>
 </head>
 <body>
   <address class="byline" aria-label="作者及联系方式">
@@ -45,6 +45,10 @@
           <div class="seg mode" role="group" aria-label="观察频率">
             <button data-mode="weekly">按周</button><button data-mode="monthly">按月</button>
           </div>
+        </div>
+        <div id="sync-note" hidden>
+          <span role="status" id="sync-message"></span>
+          <button id="sync-retry" type="button">重新获取</button>
         </div>
         <div class="hero panel">
           <div class="lead">
@@ -115,5 +119,6 @@
     </div>
   </main>
   <div role="status" id="toast"></div>
+  <script id="release-data" type="application/json"></script>
 </body>
 </html>

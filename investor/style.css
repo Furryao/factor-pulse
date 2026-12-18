@@ -290,6 +290,11 @@ details[open] summary:after{transform:rotate(225deg)}
 details p{margin:0 0 14px;max-width:58em}
 footer{padding:24px 2px 38px}
 #loading{margin:12vh auto;text-align:center}
+#sync-note{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:3px 12px 3px 16px;margin:0 0 16px;background:var(--tint);color:var(--ink);border-radius:12px;font-size:.875rem}
+#sync-message{padding-block:5px}
+#sync-retry{color:var(--link);font-weight:600;flex:none;padding:0 4px}
+#sync-retry:disabled{color:var(--muted)}
+@media(max-width:26rem){#sync-note{font-size:.8125rem;padding-inline:12px;gap:6px}}
 #toast:not(:empty){position:fixed;bottom:calc(88px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg-cell);padding:12px 22px;z-index:8;box-shadow:var(--shadow);width:max-content;max-width:90%;border-radius:18px;font-size:.9375rem}
 
 @media (hover:hover){

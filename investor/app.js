@@ -50,7 +50,7 @@ const md=()=>data.modes[mode];
 const factor=t=>md().factors[t.id];
 const current=()=>topics.find(t=>t.id===selected);
 const unit=()=>mode==='weekly'?'周':'月';
-const displayDate=s=>s.replaceAll('-','.');
+const displayDate=s=>s.replace(/-/g,'.');
 const sign=n=>n>0?'pos':n<0?'neg':'flat';
 const value=n=>Math.abs(n)<0.00005?'≈0.00':(n>0?'+':'−')+Math.abs(100*n).toFixed(2);
 const diff=n=>Math.abs(n)<0.00005?'基本持平':(n>0?'领先':'落后')+' '+Math.abs(100*n).toFixed(2)+' 个百分点';
@@ -89,7 +89,7 @@ function renderDates(){
 function overview(){
   $$('[data-mode]').forEach(b=>pressed(b,b.dataset.mode===mode));
   const sorted=available().sort((a,b)=>factor(b).mean-factor(a).mean);
-  const best=sorted[0], last=sorted.at(-1), f=factor(best), n=md().window;
+  const best=sorted[0], last=sorted[sorted.length-1], f=factor(best), n=md().window;
   const headline=f.positive===n && f.mean>=0.00005?`${best.name}连续 ${n} 期领先`:
     f.mean>=0.00005?`${best.name}的平均优势最大`:
     f.mean< -0.00005?'各项观察均相对落后':'近期未见明显领先';
@@ -146,7 +146,8 @@ function renderStory(){
   renderChart();
 }
 function rangeStart(count){
- const end=new Date(md().factors[selected].periods.at(-1).date+'T00:00:00Z'),day=end.getUTCDate();
+ const periods=md().factors[selected].periods;
+ const end=new Date(periods[periods.length-1].date+'T00:00:00Z'),day=end.getUTCDate();
  end.setUTCDate(1);end.setUTCMonth(end.getUTCMonth()-count);
  const lastDay=new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth()+1,0)).getUTCDate();
  end.setUTCDate(Math.min(day,lastDay));return end.toISOString().slice(0,10);
@@ -208,7 +209,7 @@ function renderChart(){
   plot.onpointermove=e=>{if(e.pointerType==='mouse'||e.buttons) scrub(e);};
   plot.onkeydown=e=>{
     const keys={ArrowLeft:index-1,ArrowRight:index+1,ArrowUp:index+1,ArrowDown:index-1,Home:0,End:last};
-    if(Object.hasOwn(keys,e.key)){e.preventDefault();read(keys[e.key]);}
+    if(Object.prototype.hasOwnProperty.call(keys,e.key)){e.preventDefault();read(keys[e.key]);}
   };
   $('#prev').onclick=()=>read(index-1);
   $('#next').onclick=()=>read(index+1);
@@ -301,25 +302,118 @@ document.addEventListener('click',e=>{
   }else if(b.id==='data-note')go('#method');
 });
 
-async function start(){
+// Keep the last usable release separate from the user's saved topics.
+const cacheKey='factor-pulse-investor-release-v1';
+const syncNote=$('#sync-note'), retry=$('#sync-retry'), message=$('#sync-message');
+let refreshing=false;
+
+function validDay(s){
+  return typeof s==='string' && /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+}
+function validRelease(d){
+  if(!validDay(d?.asOf) || typeof d.scope!=='string' ||
+     (d.updatedAt && !Number.isFinite(Date.parse(d.updatedAt)))) return false;
+  return ['weekly','monthly'].every(key=>{
+    const m=d.modes?.[key], pending=d.pending?.[key]?.[0];
+    if(!validDay(m?.end) || !validDay(m.settledThrough) || m.end>=m.settledThrough ||
+       m.settledThrough>d.asOf || m.window!==(key==='weekly'?4:3))return false;
+    if(pending && (!validDay(pending.signal)||!validDay(pending.end)))return false;
+    return topics.every(t=>{
+      const f=m.factors?.[t.id], rows=f?.periods;
+      if(!Array.isArray(rows)||rows.length<m.window||rows[rows.length-1]?.date!==m.end ||
+         !Number.isFinite(f.mean)||!Number.isInteger(f.positive))return false;
+      if(!rows.every((r,i)=>validDay(r?.date)&&Number.isFinite(r.spread)&&
+         (!i||rows[i-1].date<r.date)))return false;
+      const recent=rows.slice(-m.window);
+      return f.positive===recent.filter(r=>r.spread>0).length &&
+        Math.abs(f.mean-recent.reduce((sum,r)=>sum+r.spread,0)/m.window)<1e-9;
+    });
+  });
+}
+function readRelease(read){
   try{
-    const snapshot=$('#snapshot');
-    if(snapshot)data=JSON.parse(snapshot.textContent);
-    else{
-      const response=await fetch('./data.json',{cache:'no-cache'});
-      if(!response.ok)throw Error('HTTP '+response.status);
-      data=await response.json();
-    }
-    if(!['weekly','monthly'].every(key=>available(key).length))throw Error('Missing series');
+    const d=JSON.parse(read());
+    return validRelease(d)?d:null;
+  }catch{return null;}
+}
+function compareRelease(a,b){
+  return a.asOf.localeCompare(b.asOf) ||
+    (Date.parse(a.updatedAt)||0)-(Date.parse(b.updatedAt)||0);
+}
+function displayRelease(next){
+  const previous=data;
+  data=next;
+  try{
     render();
-    $('#loading').hidden=true;
-    $('#app').hidden=false;
-    if(location.hash)go(location.hash,false);
-    else markScroll();
   }catch(error){
-    data=null;
-    $('#loading').innerHTML='<h2>暂时无法读取历史数据</h2><p>请检查网络连接后重试。离线查看请打开单文件预览。</p><button class="primary">重新加载</button>';
-    $('#loading button').onclick=start;
+    data=previous;
+    if(previous)render();
+    throw error;
   }
+  $('#loading').hidden=true;
+  $('#app').hidden=false;
+  if(!previous && location.hash)go(location.hash,false);
+  else markScroll();
+}
+function showProblem(reason){
+  if(data){
+    message.textContent=reason+'，当前显示 '+displayDate(data.asOf)+' 的已保存数据。';
+    syncNote.hidden=false;
+  }else{
+    $('#loading').innerHTML='<h2></h2><p>没有可用的历史副本，请稍后重试。</p><button class="primary">重新加载</button>';
+    $('#loading h2').textContent=reason;
+    $('#loading button').onclick=refresh;
+  }
+}
+async function refresh(){
+  if(refreshing)return;
+  refreshing=true;
+  retry.disabled=true;
+  retry.textContent='检查中…';
+  if(!data)$('#loading').textContent='正在读取历史观察…';
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),10000);
+  let reason='暂时无法获取最新数据';
+  try{
+    const response=await fetch('./data.json',{cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw Error('HTTP '+response.status);
+    reason='新数据不完整';
+    const next=await response.json();
+    if(!validRelease(next))throw Error('Invalid investor release');
+    if(data && compareRelease(next,data)<0){
+      showProblem('服务器返回了较早的版本');
+      return;
+    }
+    reason='新数据暂时无法显示';
+    // Keep chart selection and keyboard focus when this release is unchanged.
+    if(!data || JSON.stringify(data)!==JSON.stringify(next))displayRelease(next);
+    try{
+      const stored=readRelease(()=>localStorage.getItem(cacheKey));
+      if(!stored || compareRelease(next,stored)>=0)localStorage.setItem(cacheKey,JSON.stringify(next));
+    }catch{ /* The deployed copy works even when storage is blocked. */ }
+    if(!syncNote.hidden)toast('已核对，行情截至 '+displayDate(next.asOf));
+    syncNote.hidden=true;
+  }catch(error){
+    showProblem(controller.signal.aborted?'检查更新超时':reason);
+  }finally{
+    clearTimeout(timeout);
+    refreshing=false;
+    retry.disabled=false;
+    retry.textContent='重新获取';
+  }
+}
+function start(){
+  const offline=$('#snapshot');
+  const bundled=readRelease(()=>(offline||$('#release-data')).textContent);
+  const stored=offline?null:readRelease(()=>localStorage.getItem(cacheKey));
+  const candidates=[stored,bundled].filter(Boolean).sort((a,b)=>compareRelease(b,a));
+  for(const copy of candidates){
+    try{displayRelease(copy);break;}catch{ /* Try the other independent copy. */ }
+  }
+  if(offline && data)return;
+  retry.onclick=refresh;
+  window.addEventListener('online',()=>{if(!data || !syncNote.hidden)refresh();});
+  refresh();
 }
 start();
